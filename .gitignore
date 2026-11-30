@@ -13,3 +13,4 @@ qtgmc/*.exe
 *.mp4
 *.lwi
 *.avs
+test_out/

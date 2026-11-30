@@ -1,0 +1,27 @@
+name: Real QTGMC render test
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  qtgmc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt imageio-ffmpeg
+      - name: Get ffmpeg
+        run: python -c "import imageio_ffmpeg, shutil; shutil.copy(imageio_ffmpeg.get_ffmpeg_exe(), 'ffmpeg.exe')"
+      - name: Download real QTGMC (AviSynth+ and plugins)
+        run: python qtgmc_avs.py qtgmc
+      - name: Render a .dv file with real QTGMC
+        run: python tests/qtgmc_render_test.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qtgmc-test-output
+          path: test_out/
