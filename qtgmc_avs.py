@@ -306,6 +306,43 @@ def make_script(source_path, preset=DEFAULT_PRESET, threads=None):
     return "\n".join(lines) + "\n"
 
 
+def prepare_ffmpeg(ffmpeg, log=print):
+    """Return an ffmpeg.exe that can load our AviSynth.dll.
+
+    For security, FFmpeg loads AviSynth.dll ONLY from the folder ffmpeg.exe
+    is in or from System32 - not from PATH. So the DLL is placed next to
+    ffmpeg.exe (or, if that folder is read-only, ffmpeg.exe is copied next to
+    the DLL)."""
+    avs = status().get("AviSynth+")
+    if not avs or not ffmpeg or os.name != "nt":
+        return ffmpeg
+    if avs == _system_avisynth():
+        return ffmpeg                            # system-wide install: fine
+    ff_dir = os.path.dirname(os.path.abspath(ffmpeg))
+    avs_dir = os.path.dirname(os.path.abspath(avs))
+    if os.path.normcase(ff_dir) == os.path.normcase(avs_dir):
+        return ffmpeg
+
+    def same(a, b):
+        return os.path.exists(b) and os.path.getsize(a) == os.path.getsize(b)
+
+    extras = [os.path.join(avs_dir, n) for n in ("DevIL.dll",)
+              if os.path.exists(os.path.join(avs_dir, n))]
+    try:
+        for f in [avs] + extras:
+            target = os.path.join(ff_dir, os.path.basename(f))
+            if not same(f, target):
+                shutil.copy2(f, target)
+        return ffmpeg
+    except OSError as e:
+        log("AviSynth.dll cannot be placed next to ffmpeg.exe (%s); "
+            "using a copy of ffmpeg.exe in the QTGMC folder" % e)
+    target = os.path.join(avs_dir, "ffmpeg.exe")
+    if not same(ffmpeg, target):
+        shutil.copy2(ffmpeg, target)
+    return target
+
+
 def ffmpeg_env():
     """Environment in which ffmpeg finds our AviSynth.dll."""
     env = dict(os.environ)

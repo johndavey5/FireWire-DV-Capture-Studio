@@ -47,7 +47,9 @@ with open(script, "w", encoding="utf-8") as fh:
     fh.write(qtgmc_avs.make_script(dv, "Slower"))
 print("---- generated script ----")
 print(open(script, encoding="utf-8").read())
-r = subprocess.run([ffmpeg, "-hide_banner", "-f", "avisynth", "-i", script,
+ff_avs = qtgmc_avs.prepare_ffmpeg(ffmpeg)
+print("ffmpeg used for AviSynth:", ff_avs)
+r = subprocess.run([ff_avs, "-hide_banner", "-f", "avisynth", "-i", script,
                     "-frames:v", "20", "-f", "null", "-"],
                    capture_output=True, text=True, errors="replace",
                    env=qtgmc_avs.ffmpeg_env())

@@ -710,7 +710,8 @@ class Renderer(QObject):
                     fh.write(qtgmc_avs.make_script(src, job.get("preset")))
                 vin = ["-f", "avisynth", "-i", script]
                 env = qtgmc_avs.ffmpeg_env()
-            cmd = ([self.ffmpeg, "-hide_banner", "-loglevel", "error", "-nostats",
+            ff = self.ffmpeg if self.fake_avs else qtgmc_avs.prepare_ffmpeg(self.ffmpeg)
+            cmd = ([ff, "-hide_banner", "-loglevel", "error", "-nostats",
                     "-progress", "pipe:1"] + vin +
                    ["-i", master, "-filter_complex", graph] +
                    encode_args(cfg, mode, "1:a:0?"))
