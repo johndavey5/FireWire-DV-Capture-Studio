@@ -23,6 +23,8 @@ jobs:
           }
       - name: Download real QTGMC (AviSynth+ and plugins)
         run: python qtgmc_avs.py qtgmc
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Build
         run: python -m PyInstaller --noconfirm --onefile --windowed --name FireWireCapture --hidden-import restore --hidden-import dvcore --hidden-import qtgmc_avs --collect-all py7zr --add-data "qtgmc;qtgmc" --add-binary "ffmpeg.exe;." --add-data "nnedi3_weights.bin;." firewire_capture.py
       - uses: actions/upload-artifact@v4

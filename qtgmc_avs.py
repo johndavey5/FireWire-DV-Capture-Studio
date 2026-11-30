@@ -120,20 +120,45 @@ def is_ready():
 # Installer (runs on the user's PC; downloads from the official GitHub
 # releases of each project)
 # --------------------------------------------------------------------------
-def _http(url, timeout=60):
-    req = urllib.request.Request(url, headers={"User-Agent": "FireWireCapture",
-                                               "Accept": "application/vnd.github+json"})
+def _http(url, timeout=60, want_url=False):
+    headers = {"User-Agent": "FireWireCapture"}
+    if "api.github.com" in url:
+        headers["Accept"] = "application/vnd.github+json"
+        token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+        if token:                       # e.g. GitHub Actions: higher rate limit
+            headers["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read()
+        data = r.read()
+        return (data, r.geturl()) if want_url else data
+
+
+def _assets_from_html(repo):
+    """Fallback without the (rate-limited) GitHub API: read the release's
+    public download list."""
+    _page, final = _http("https://github.com/%s/releases/latest" % repo, want_url=True)
+    m = re.search(r"/releases/tag/([^/?#]+)", final)
+    if not m:
+        return []
+    tag = m.group(1)
+    html = _http("https://github.com/%s/releases/expanded_assets/%s" % (repo, tag)).decode(
+        "utf-8", "replace")
+    links = re.findall(r'href="(/%s/releases/download/[^"]+)"' % re.escape(repo), html, re.I)
+    return [{"name": urllib.request.unquote(l.rsplit("/", 1)[-1]),
+             "browser_download_url": "https://github.com" + l} for l in dict.fromkeys(links)]
 
 
 def _candidate_assets(repo, pattern):
     """Release assets to try, best guess first: assets matching the expected
     name, then any other .7z/.zip (in case a project renamed its files)."""
     out = []
-    for endpoint in ("releases/latest", "releases?per_page=10"):
+    sources = [("api", "releases/latest"), ("api", "releases?per_page=10"), ("html", None)]
+    for kind, endpoint in sources:
         try:
-            data = json.loads(_http("https://api.github.com/repos/%s/%s" % (repo, endpoint)))
+            if kind == "api":
+                data = json.loads(_http("https://api.github.com/repos/%s/%s" % (repo, endpoint)))
+            else:
+                data = {"assets": _assets_from_html(repo)}
         except Exception:
             continue
         releases = data if isinstance(data, list) else [data]
@@ -357,6 +382,10 @@ def ffmpeg_env():
 
 if __name__ == "__main__":
     # build helper:  python qtgmc_avs.py <folder>
-    target = sys.argv[1] if len(sys.argv) > 1 else None
+    # build helper:  python qtgmc_avs.py <folder> [--strict]
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    target = args[0] if args else None
     bad = install(target)
     print("QTGMC components missing:", ", ".join(bad) if bad else "none")
+    if bad and "--strict" in sys.argv:
+        sys.exit(1)

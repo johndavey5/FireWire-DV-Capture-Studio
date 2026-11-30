@@ -17,7 +17,9 @@ jobs:
       - name: Get ffmpeg
         run: python -c "import imageio_ffmpeg, shutil; shutil.copy(imageio_ffmpeg.get_ffmpeg_exe(), 'ffmpeg.exe')"
       - name: Download real QTGMC (AviSynth+ and plugins)
-        run: python qtgmc_avs.py qtgmc
+        run: python qtgmc_avs.py qtgmc --strict
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Render a .dv file with real QTGMC
         run: python tests/qtgmc_render_test.py
       - uses: actions/upload-artifact@v4
