@@ -331,6 +331,7 @@ The built `.exe` contains everything. If something is missing, choose **Real QTG
 | `nnedi3_weights.bin` | Neural-network weights for the live NNEDI3 deinterlacer. |
 | `build_exe.bat` | One-click Windows build. |
 | `.github/workflows/build-exe.yml` | Builds the .exe automatically on GitHub. |
+| `.github/workflows/qtgmc-test.yml` + `tests/qtgmc_render_test.py` | On every upload, installs real AviSynth+ and QTGMC on a Windows machine and renders a PAL and an NTSC test clip with **Render a .dv file with real QTGMC**. The rendered clips can be downloaded from the run's artifacts. |
 
 Run from source (Windows, Python 3.10+):
 ```bash
