@@ -707,7 +707,7 @@ class Renderer(QObject):
                 script = os.path.splitext(master)[0] + ".avs"
                 temps.append(script)
                 with open(script, "w", encoding="utf-8") as fh:
-                    fh.write(qtgmc_avs.make_script(src, job.get("preset")))
+                    fh.write(qtgmc_avs.make_script(src, job.get("preset"), std=cfg["std"]))
                 vin = ["-f", "avisynth", "-i", script]
                 env = qtgmc_avs.ffmpeg_env()
             ff = self.ffmpeg if self.fake_avs else qtgmc_avs.prepare_ffmpeg(self.ffmpeg)

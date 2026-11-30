@@ -44,7 +44,7 @@ print("test DV:", os.path.getsize(dv), "bytes")
 # 1) the raw AviSynth script through ffmpeg, so its own error is visible
 script = os.path.join(work, "direct.avs")
 with open(script, "w", encoding="utf-8") as fh:
-    fh.write(qtgmc_avs.make_script(dv, "Slower"))
+    fh.write(qtgmc_avs.make_script(dv, "Slower", std="PAL"))
 print("---- generated script ----")
 print(open(script, encoding="utf-8").read())
 ff_avs = qtgmc_avs.prepare_ffmpeg(ffmpeg)
@@ -84,4 +84,25 @@ r = subprocess.run([ffmpeg, "-v", "error", "-i", out, "-map", "0:v", "-f", "null
 frames = int(re.findall(r"frame=(\d+)", r.stdout)[-1])
 print("decoded frames:", frames)
 assert 95 <= frames <= 101, "expected ~100 frames (2 s at 50p), got %d" % frames
-print("REAL QTGMC RENDER OK")
+print("REAL QTGMC RENDER OK (PAL)")
+
+# 4) NTSC clip through the same path
+dvn = os.path.join(work, "ntsc clip.dv")
+subprocess.run([ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i",
+                "testsrc2=size=720x480:rate=60000/1001", "-f", "lavfi", "-i",
+                "sine=frequency=440:sample_rate=48000", "-t", "2",
+                "-vf", "interlace=scan=bff", "-target", "ntsc-dv", "-ac", "2", dvn],
+               check=True)
+done.clear()
+outn = os.path.join(work, "ntsc clip_QTGMC.mp4")
+eng.render_file(dvn, outn)
+t0 = time.time()
+while not done and time.time() - t0 < 600:
+    app.processEvents()
+    time.sleep(0.2)
+print(done)
+assert done and done[0][1], "NTSC render failed"
+info = subprocess.run([ffmpeg, "-hide_banner", "-i", outn], capture_output=True, text=True).stderr
+print(info[-900:])
+assert "59.94 fps" in info and "720x480" in info, "expected 720x480 59.94p"
+print("REAL QTGMC RENDER OK (NTSC)")
