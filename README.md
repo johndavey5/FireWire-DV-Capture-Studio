@@ -38,7 +38,7 @@ It finds your FireWire card and DV device, shows a live preview, and records a c
 | 🔊 **Frame-accurate audio sync** | DV stores the sound inside every video frame. The program never drops a frame, so the sound stays locked to the picture. |
 | 🌍 **PAL / NTSC detection** | Read from every DV frame. **Auto / PAL / NTSC** buttons let you pick the colour profile yourself. |
 | 🎨 **Automatic colour correction** | Measures black and white levels and fixes washed-out NTSC blacks (7.5 IRE setup), crushed blacks and over-bright whites. It also tags the colours correctly. |
-| 🧰 **10 restoration options** | Horizontal and vertical jitter fix, noise reduction, dropout removal, colour-noise clean-up, halo removal, deflicker, edge masking, detail restore, and colour correction. Each one is a tick box. |
+| 🧰 **11 restoration options** | Horizontal and vertical jitter fix, noise reduction, dropout removal, colour-noise clean-up, halo removal, **too-bright fix**, deflicker, edge masking, detail restore, and colour correction. Each one is a tick box. |
 | 💾 **Recording quality** | Constant quality (CRF 18/16/14) or a fixed 4–25 Mbps, and audio at 128–320 kbps. The program shows the file size per hour. |
 | 🗄️ **Lossless DV master** | Optionally keep the original DV file, so you can render again later with other settings. |
 
@@ -103,6 +103,7 @@ Windows 10/11 include the DV driver. If your card isn't found, open **Device Man
 Each option is a tick box in the **Restoration** panel. The live preview shows the result at once, so you can switch an option on and off to compare.
 
 > **Tip: the "don't change my picture" set.** **Horizontal jitter fix** + **Mask head-switching noise** + **Noise reduction (Light)** + **Halo removal (Light)** clean a typical VHS tape. They leave good parts of the picture practically untouched.
+> **Too bright fix** can also stay on: it does nothing unless it measures that the tape really is over-exposed.
 
 ### Software TBC (frame repair and audio sync)
 *Processing panel: "Software TBC", on by default.*
@@ -187,6 +188,30 @@ FireWire captures can lose frames (bus hiccups) or receive damaged ones (tape dr
 **How the fix works:** the AviSynth **DeHalo_alpha** method, rebuilt from FFmpeg filters. It separates real edges from the halo band next to them and pulls only the halo back. It works on brightness only, so colours are untouched.
 
 **When to use:** pictures with visible outlines. In tests **Light** removed about 25% of halo error and **Strong** about 33%. A clean picture barely changes (0.2 levels out of 255).
+
+---
+
+### Too bright fix (over-exposed tape) (Light / Medium / Strong)
+
+![Too bright fix](docs/images/fix_bright.png)
+
+**The problem:** some VHS tapes, and camcorder footage shot against the light or with the wrong exposure, come out **too bright**. The picture looks washed out and milky. Faces and skies turn white, shadows are grey instead of dark, colours are faded, and bright parts go above the legal white level ("super-white").
+
+**How the fix works:**
+1. While the preview runs, the program measures the tape's brightness directly from the DV data: the median brightness and the real white level, including super-white.
+2. If the picture is correctly exposed, it changes nothing. That includes bright, sunny scenes, evening shots and dim indoor scenes; in tests all three were left exactly as they were.
+3. If the tape is over-exposed, it pulls the mid-tones back down with a gamma curve. It maps the real white level, super-whites included, back to normal white, which also brings back contrast in the highlights. It restores some of the faded colour.
+4. The correction is locked when you press REC, so the brightness doesn't pump during the recording.
+
+| Strength | Effect |
+|---|---|
+| **Light** | Gentle: takes the edge off a slightly bright tape. |
+| **Medium** (default) | Brings a typical over-exposed tape back to normal brightness. |
+| **Strong** | For very washed-out tapes. Gives a slightly darker, richer result. |
+
+**Test results:** three test clips were brightened by known amounts (median brightness 0.73, 0.86 and 0.99, against 0.61 for the original). **Medium** brought them back to 0.61, 0.62 and 0.64. The correction it chose was within about 3% of the exact undo.
+
+**When to use:** washed-out, milky or over-bright tapes. Detail that the tape had already burned out to pure white can't be brought back. The status line shows whether a correction is being applied ("brightness: OK, unchanged" or "brightness: gamma 1.78").
 
 ---
 

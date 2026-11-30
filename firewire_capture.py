@@ -246,10 +246,12 @@ NOISE_LEVELS = {
 DEFAULT_RESTORE = dict(hjitter=False, vjitter=False, denoise=False,
                        denoise_level="Medium", dropout=False, chroma=False,
                        dehalo=False, dehalo_level="Light",
+                       bright=False, bright_level="Medium",
                        deflicker=False, mask=False, detail=False)
 
 # (dark-halo strength, bright-halo strength) - see dehalo_graph()
 DEHALO_LEVELS = {"Light": (0.5, 0.8), "Strong": (1.0, 1.0)}
+BRIGHT_LEVELS = ["Light", "Medium", "Strong"]      # see LevelAnalyzer.exposure
 
 # Recording quality: label -> ("crf", value) or ("kbps", value)
 VIDEO_QUALITY = [
@@ -361,11 +363,23 @@ def build_filter(cfg, nnedi_ok, staged=False, preview=True):
         # (real QTGMC does its own, far better, motion-compensated version)
         chain.append("hqdn3d=0:0:4:4")
 
-    if cfg["colour"]:
+    exp = cfg.get("exposure") if r.get("bright") else None
+    if exp and (exp[1] > 1.0 or exp[0] > 235):
+        # "Too bright" fix: map the measured white (incl. super-whites) to
+        # 235 and pull the mid-tones down with a gamma curve; this also
+        # restores contrast in the highlights. Washed-out colour is boosted.
+        ew, g, sat = exp
+        b = cfg["levels"][0] if cfg["colour"] else 16
+        w = max(ew, cfg["levels"][1] if cfg["colour"] else 235)
+        chain.append("lutyuv=y='clip(16+219*pow(clip((val-%d)/%d,0,1),%.4f),16,235)':"
+                     "u='clip(128+(val-128)*%.4f,16,240)':v='clip(128+(val-128)*%.4f,16,240)'"
+                     % (b, max(1, w - b), g, sat, sat))
+    elif cfg["colour"]:
         b, w = cfg["levels"]
         gain = 219.0 / max(1, (w - b))
         chain.append("lutyuv=y='clip((val-%d)*%.5f+16,16,235)':"
                      "u='clip(val,16,240)':v='clip(val,16,240)'" % (b, gain))
+    if cfg["colour"]:
         if cfg["profile"] == "NTSC" and not r.get("chroma"):
             # NTSC DV (4:1:1) chroma is coarse: gentle chroma smoothing
             chain.append("hqdn3d=0:3:0:3")
@@ -766,6 +780,7 @@ class Engine(QObject):
                              video_quality=VIDEO_QUALITY[0][1],
                              audio_bitrate="192k")
         self.applied_levels = (16, 235)
+        self.applied_exposure = None
         self.record_path = None
         self.record_started = None
         self.latest_preview = None
@@ -824,6 +839,8 @@ class Engine(QObject):
         return dict(std=self.std, deint=deint,
                     colour=self.settings["colour"], profile=self.profile(),
                     levels=lv, preview_size=(w, h), widescreen=self.widescreen,
+                    exposure=self.levels.exposure(self.settings["restore"]["bright_level"])
+                    if self.settings["restore"].get("bright") else None,
                     restore=dict(self.settings["restore"]),
                     video_quality=self.settings["video_quality"],
                     audio_bitrate=self.settings["audio_bitrate"],
@@ -841,6 +858,7 @@ class Engine(QObject):
             self.log.emit("Failed to start FFmpeg: %s" % e)
             return
         self.applied_levels = cfg["levels"]
+        self.applied_exposure = cfg.get("exposure")
         with self.pipe_lock:
             old, self.pipe = self.pipe, new
         threading.Thread(target=self._preview_reader, args=(new, cfg),
@@ -1354,6 +1372,11 @@ class MainWindow(QMainWindow):
              "Removes the bright/dark outlines (halos, ringing) that VCRs and "
              "camcorders add next to edges by over-sharpening. Based on the "
              "AviSynth DeHalo_alpha method; real edges are kept."),
+            ("bright", "Too bright fix (over-exposed tape)",
+             "Measures the tape's brightness and, only if it is over-exposed, "
+             "pulls the washed-out mid-tones down, brings super-white "
+             "highlights back into range and restores faded colour. A "
+             "correctly exposed picture is left unchanged."),
             ("deflicker", "Deflicker (brightness pumping)",
              "Evens out frame-to-frame brightness fluctuations."),
             ("mask", "Mask head-switching noise && edges",
@@ -1374,6 +1397,13 @@ class MainWindow(QMainWindow):
                 self.noise_combo.setFixedWidth(90)
                 self.noise_combo.currentTextChanged.connect(self.on_noise_level)
                 row.addWidget(self.noise_combo)
+            if key == "bright":
+                self.bright_combo = QComboBox()
+                self.bright_combo.addItems(BRIGHT_LEVELS)
+                self.bright_combo.setCurrentText("Medium")
+                self.bright_combo.setFixedWidth(90)
+                self.bright_combo.currentTextChanged.connect(self.on_bright_level)
+                row.addWidget(self.bright_combo)
             if key == "dehalo":
                 self.halo_combo = QComboBox()
                 self.halo_combo.addItems(list(DEHALO_LEVELS))
@@ -1501,7 +1531,7 @@ class MainWindow(QMainWindow):
             w.setEnabled(not rec)
         for b in self.std_group.buttons():
             b.setEnabled(not rec)
-        for w in (list(self.restore_boxes.values()) + [self.noise_combo, self.halo_combo,
+        for w in (list(self.restore_boxes.values()) + [self.noise_combo, self.halo_combo, self.bright_combo,
                   self.vq_combo, self.ab_combo] + list(self.restore_buttons)):
             w.setEnabled(not rec)
         self.btn_rec.setEnabled(running and self.engine.std is not None)
@@ -1655,6 +1685,11 @@ class MainWindow(QMainWindow):
         if self.engine.settings["restore"]["denoise"]:
             self.engine.rebuild()
 
+    def on_bright_level(self, level):
+        self.engine.settings["restore"]["bright_level"] = level
+        if self.engine.settings["restore"]["bright"]:
+            self.engine.rebuild()
+
     def on_halo_level(self, level):
         self.engine.settings["restore"]["dehalo_level"] = level
         if self.engine.settings["restore"]["dehalo"]:
@@ -1687,12 +1722,24 @@ class MainWindow(QMainWindow):
 
     def auto_levels(self):
         e = self.engine
-        if not e.running or e.std is None or e.record_path or not e.settings["colour"]:
+        if not e.running or e.std is None or e.record_path:
             return
-        new = e.levels.levels(e.profile())
-        old = e.applied_levels
-        if abs(new[0] - old[0]) >= 3 or abs(new[1] - old[1]) >= 4:
-            self.log("Auto colour levels: black %d, white %d -> 16-235" % new)
+        rebuild = False
+        if e.settings["colour"]:
+            new = e.levels.levels(e.profile())
+            old = e.applied_levels
+            if abs(new[0] - old[0]) >= 3 or abs(new[1] - old[1]) >= 4:
+                self.log("Auto colour levels: black %d, white %d -> 16-235" % new)
+                rebuild = True
+        if e.settings["restore"].get("bright"):
+            new = e.levels.exposure(e.settings["restore"]["bright_level"])
+            old = e.applied_exposure or (235, 1.0, 1.0)
+            if abs(new[1] - old[1]) >= 0.08 or abs(new[0] - old[0]) >= 4:
+                self.log("Too bright fix: " + (
+                    "picture is correctly exposed - no change" if new[1] == 1.0 and new[0] <= 235
+                    else "white %d, mid-tone gamma %.2f, colour x%.2f" % new))
+                rebuild = True
+        if rebuild:
             e.rebuild()
 
     def on_standard(self, std, ws):
@@ -1767,7 +1814,12 @@ class MainWindow(QMainWindow):
                     rs.last_vshift))
         else:
             on = [k for k, v in e.settings["restore"].items() if v is True]
-            self.restore_label.setText("%d option(s) active" % len(on) if on else "")
+            txt = "%d option(s) active" % len(on) if on else ""
+            ex = e.applied_exposure
+            if e.settings["restore"].get("bright") and ex:
+                txt += ("   •   brightness: OK, unchanged" if ex[1] == 1.0 and ex[0] <= 235
+                        else "   •   brightness: gamma %.2f" % ex[1])
+            self.restore_label.setText(txt)
         self.preview.overlay = (("%s  %s" % (e.std or "", tcs)) +
                                 ("   •   preview: QTGMC-style, MP4: real QTGMC"
                                  if e.avs_mode() else "")) if e.std else ""

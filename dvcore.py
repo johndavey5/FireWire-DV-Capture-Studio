@@ -277,12 +277,14 @@ class LevelAnalyzer:
     def __init__(self, window=40):
         self.blacks = deque(maxlen=window)
         self.whites = deque(maxlen=window)
+        self.medians = deque(maxlen=window)
         self.lock = threading.Lock()
 
     def reset(self):
         with self.lock:
             self.blacks.clear()
             self.whites.clear()
+            self.medians.clear()
 
     def add_frame(self, frame):
         vals = luma_dc_values(frame)
@@ -291,9 +293,11 @@ class LevelAnalyzer:
         vals.sort()
         lo = vals[int(len(vals) * 0.005)]
         hi = vals[int(len(vals) * 0.995)]
+        med = vals[len(vals) // 2]
         with self.lock:
             self.blacks.append(lo)
             self.whites.append(hi)
+            self.medians.append(med)
 
     def levels(self, profile):
         """Return (black, white) input levels to map to 16..235."""
@@ -317,3 +321,33 @@ class LevelAnalyzer:
         if w > 238:                      # super-whites: bring back to legal
             white = int(round(min(255, w)))
         return black, white
+
+    # "too bright" (over-exposed) tape correction ---------------------------
+    # targets for the median brightness after correction, 0..1 of the range
+    BRIGHT_TARGETS = {"Light": 0.66, "Medium": 0.60, "Strong": 0.54}
+    BRIGHT_THRESHOLD = 0.64     # median at/below this is a normal picture
+
+    def exposure(self, strength="Medium"):
+        """Measure over-exposure. Returns (white, gamma, saturation):
+        white  = input code to treat as full white (catches super-whites)
+        gamma  > 1 pulls mid-tones down (1.0 = no change)
+        saturation boost for the washed-out colour of over-bright tapes.
+        A correctly exposed picture - even a bright, sunny one - returns
+        (235, 1.0, 1.0), i.e. no change."""
+        import math
+        with self.lock:
+            if len(self.medians) < 5:
+                return 235, 1.0, 1.0
+            med = sorted(self.medians)[len(self.medians) // 2]
+            wh = sorted(self.whites)[len(self.whites) // 2]
+        m = (med - 16) / 219.0
+        w = (wh - 16) / 219.0
+        w = w if w > 0.93 else 1.0          # only re-scale real (super-)whites
+        x = m / w
+        target = self.BRIGHT_TARGETS.get(strength, 0.60)
+        white = int(round(16 + 219 * w)) if w > 1.0 else 235
+        if x <= self.BRIGHT_THRESHOLD or x <= target:
+            return white, 1.0, 1.0
+        gamma = max(1.0, min(2.6, math.log(target) / math.log(min(x, 0.985))))
+        sat = min(1.3, 1.0 + 0.25 * (gamma - 1.0))
+        return white, round(gamma, 3), round(sat, 3)
