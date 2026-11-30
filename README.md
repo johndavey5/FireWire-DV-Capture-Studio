@@ -31,7 +31,7 @@ It finds your FireWire card and DV device, shows a live preview, and records a c
 | | |
 |---|---|
 | 🔌 **Automatic FireWire detection** | Finds the IEEE 1394 card and the DV device (*Microsoft DV Camera and VCR*). It checks again every 5 seconds and connects on its own. |
-| 📺 **Live preview** | Shows the deinterlaced, corrected picture while the tape plays. |
+| 📺 **Full-bandwidth live preview** | Shows the deinterlaced, corrected picture while the tape plays. It shows every frame (50p PAL / 59.94p NTSC) at full resolution in the correct shape (768×576 PAL, 640×480 NTSC, 1024×576 / 854×480 widescreen). It uses a high-quality scaler, so the preview has no jaggies, shimmer or blocky colour edges. |
 | 🔴 **One red REC button** | Starts and stops recording. Files go to your **Videos** folder by default. |
 | 🎞️ **Real QTGMC deinterlacing** | The real AviSynth QTGMC script, with MVTools2, MaskTools2, NNEDI3 and RgTools. Output is smooth 50p (PAL) or 59.94p (NTSC). |
 | ⏱️ **Software TBC** | Repairs damaged frames and fills dropped frames, so audio and video can't drift apart. |

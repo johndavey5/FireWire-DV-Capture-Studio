@@ -293,16 +293,20 @@ def dehalo_graph(height, dark, bright, rx=2, lowsens=50, highsens=50):
          lowsens, hi, dark, bright)
 
 
+def display_size(std, widescreen):
+    """Full-resolution square-pixel size of a DV picture (correct shape)."""
+    if std == "PAL":
+        return (1024, 576) if widescreen else (768, 576)
+    return (854, 480) if widescreen else (640, 480)
+
 def needs_python_stage(cfg):
     r = cfg.get("restore", {})
     return bool(r.get("hjitter") or r.get("vjitter"))
-
 
 def sar_for(std, widescreen):
     if std == "PAL":
         return "64/45" if widescreen else "16/15"
     return "32/27" if widescreen else "8/9"
-
 
 def build_filter(cfg, nnedi_ok, staged=False, preview=True):
     """mode "avs": the input is already QTGMC output (progressive, double
@@ -398,16 +402,18 @@ def build_filter(cfg, nnedi_ok, staged=False, preview=True):
     if not preview:
         return "[0:v]%s[rec]" % ",".join(chain), mode
     pw, ph = cfg["preview_size"]
-    pv_fps = "25" if std == "PAL" else "30000/1001"
-    pv = ("fps=%s,scale=%d:%d:flags=fast_bilinear:in_color_matrix=bt601:"
-          "out_range=pc,format=rgb24[pvo]") % (pv_fps, pw, ph)
+    # Full-bandwidth preview: every frame (50p / 59.94p after deinterlacing,
+    # 25 / 29.97 when kept interlaced) at full resolution in the correct
+    # shape. Lanczos with accurate rounding and full chroma interpolation
+    # avoids the jaggies, shimmer and blocky colour edges of a fast scaler.
+    pv = ("scale=%d:%d:flags=lanczos+accurate_rnd+full_chroma_int:"
+          "in_color_matrix=bt601:out_range=pc,format=rgb24[pvo]") % (pw, ph)
     if cfg.get("record_path"):
         # one graph -> split: the preview shows exactly what is recorded
         graph = "[0:v]%s,split=2[rec][pv];[pv]%s" % (",".join(chain), pv)
     else:
         graph = "[0:v]%s,%s" % (",".join(chain), pv)
     return graph, mode
-
 
 def build_process_cmd(ffmpeg, cfg, nnedi_ok, staged=None):
     """staged = (width, height, port) when the Python restoration stage is
@@ -433,36 +439,32 @@ def build_process_cmd(ffmpeg, cfg, nnedi_ok, staged=None):
     cmd += ["-map", "[pvo]", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
     return cmd
 
-
 def encode_args(cfg, mode, audio_map):
     """H.264 + AAC MP4 output options for the [rec] stream."""
-    cmd = []
-    if True:
-        if cfg["std"] == "PAL":
-            tags = ["-colorspace", "bt470bg", "-color_primaries", "bt470bg",
-                    "-color_trc", "bt709"]
-        else:
-            tags = ["-colorspace", "smpte170m", "-color_primaries", "smpte170m",
-                    "-color_trc", "smpte170m"]
-        kind, val = cfg.get("video_quality", ("crf", 18))
-        if kind == "crf":
-            rate = ["-crf", str(val)]
-        else:
-            rate = ["-b:v", "%dk" % val, "-maxrate", "%dk" % int(val * 1.5),
-                    "-bufsize", "%dk" % (val * 2)]
-        cmd += ["-map", "[rec]", "-map", audio_map,
-                "-c:v", "libx264", "-preset", "veryfast"] + rate + [
-                "-pix_fmt", "yuv420p", "-profile:v", "high"]
-        if mode == "off":
-            cmd += ["-flags", "+ildct+ilme", "-x264-params", "interlaced=1:bff=1"]
-        cmd += tags + ["-color_range", "tv", "-fps_mode", "cfr",
-                       "-c:a", "aac", "-b:a", cfg.get("audio_bitrate", "192k"), "-ar", "48000", "-ac", "2",
-                       "-af", "aresample=async=1:min_hard_comp=0.010:first_pts=0",
-                       "-max_muxing_queue_size", "4096",
-                       "-movflags", "+faststart", "-write_tmcd", "0",
-                       "-y", cfg["record_path"]]
+    if cfg["std"] == "PAL":
+        tags = ["-colorspace", "bt470bg", "-color_primaries", "bt470bg",
+                "-color_trc", "bt709"]
+    else:
+        tags = ["-colorspace", "smpte170m", "-color_primaries", "smpte170m",
+                "-color_trc", "smpte170m"]
+    kind, val = cfg.get("video_quality", ("crf", 18))
+    if kind == "crf":
+        rate = ["-crf", str(val)]
+    else:
+        rate = ["-b:v", "%dk" % val, "-maxrate", "%dk" % int(val * 1.5),
+                "-bufsize", "%dk" % (val * 2)]
+    cmd = ["-map", "[rec]", "-map", audio_map,
+           "-c:v", "libx264", "-preset", "veryfast"] + rate + [
+           "-pix_fmt", "yuv420p", "-profile:v", "high"]
+    if mode == "off":
+        cmd += ["-flags", "+ildct+ilme", "-x264-params", "interlaced=1:bff=1"]
+    cmd += tags + ["-color_range", "tv", "-fps_mode", "cfr",
+                   "-c:a", "aac", "-b:a", cfg.get("audio_bitrate", "192k"), "-ar", "48000", "-ac", "2",
+                   "-af", "aresample=async=1:min_hard_comp=0.010:first_pts=0",
+                   "-max_muxing_queue_size", "4096",
+                   "-movflags", "+faststart", "-write_tmcd", "0",
+                   "-y", cfg["record_path"]]
     return cmd
-
 
 class Pipeline:
     """One processing chain. Without jitter fixes: a single FFmpeg.
@@ -592,7 +594,6 @@ class Pipeline:
                     p.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     p.kill()
-
 
 # ==========================================================================
 # Real QTGMC renderer (AviSynth+). Runs after recording stops.
@@ -748,7 +749,6 @@ class Renderer(QObject):
                 except OSError:
                     pass
 
-
 # ==========================================================================
 # Capture engine
 # ==========================================================================
@@ -781,6 +781,7 @@ class Engine(QObject):
                              audio_bitrate="192k")
         self.applied_levels = (16, 235)
         self.applied_exposure = None
+        self.preview_info = ""
         self.record_path = None
         self.record_started = None
         self.latest_preview = None
@@ -831,11 +832,13 @@ class Engine(QObject):
     def current_cfg(self):
         lv = self.levels.levels(self.profile() or "PAL") \
             if self.settings["colour"] else (16, 235)
-        h = 480
-        w = 854 if self.widescreen else 640
         deint = self.settings["deint"]
         if deint == "qtgmc_avs":
             deint = "qtgmc_q"     # live preview: QTGMC-style; MP4: real QTGMC
+        w, h = display_size(self.std, self.widescreen)
+        self.preview_info = "%dx%d %s" % (w, h, (
+            "25i" if self.std == "PAL" else "29.97i") if deint == "off" else (
+            "50p" if self.std == "PAL" else "59.94p"))
         return dict(std=self.std, deint=deint,
                     colour=self.settings["colour"], profile=self.profile(),
                     levels=lv, preview_size=(w, h), widescreen=self.widescreen,
@@ -1052,7 +1055,6 @@ class Engine(QObject):
             return 0
         return time.monotonic() - self.record_started
 
-
 # ==========================================================================
 # GUI
 # ==========================================================================
@@ -1101,7 +1103,6 @@ class PreviewWidget(QWidget):
             p.drawText(42, 32, "REC")
         p.end()
 
-
 STYLE = """
 QWidget { background:#1d1f24; color:#e6e6e6; font-family:'Segoe UI'; font-size:10pt; }
 QGroupBox { border:1px solid #3a3d45; border-radius:6px; margin-top:10px; padding:8px; }
@@ -1123,7 +1124,6 @@ REC_IDLE = ("QPushButton { background: qradialgradient(cx:0.5, cy:0.5, radius:0.
             "QPushButton:disabled { background:#5a2a2a; border-color:#555; color:#999; }")
 REC_ACTIVE = ("QPushButton { background:#7a0000; border:3px solid #ff3030; "
               "border-radius:45px; color:white; font-size:13pt; font-weight:bold; }")
-
 
 class QtgmcSetupDialog(QDialog):
     """Shows what real QTGMC needs and installs missing pieces."""
@@ -1192,7 +1192,6 @@ class QtgmcSetupDialog(QDialog):
     def _done(self):
         self.refresh()
 
-
 class MainWindow(QMainWindow):
     hw_found = Signal(list, list)
 
@@ -1218,7 +1217,7 @@ class MainWindow(QMainWindow):
         self.engine.renderer.done.connect(self.on_render_done)
         self.hw_found.connect(self.on_hw_found)
 
-        self.preview_timer = QTimer(self, interval=15, timeout=self.update_preview)
+        self.preview_timer = QTimer(self, interval=8, timeout=self.update_preview)
         self.preview_timer.start()
         self.stats_timer = QTimer(self, interval=500, timeout=self.update_stats)
         self.stats_timer.start()
@@ -1820,7 +1819,7 @@ class MainWindow(QMainWindow):
                 txt += ("   •   brightness: OK, unchanged" if ex[1] == 1.0 and ex[0] <= 235
                         else "   •   brightness: gamma %.2f" % ex[1])
             self.restore_label.setText(txt)
-        self.preview.overlay = (("%s  %s" % (e.std or "", tcs)) +
+        self.preview.overlay = (("%s  %s   •   preview %s" % (e.std or "", tcs, e.preview_info)) +
                                 ("   •   preview: QTGMC-style, MP4: real QTGMC"
                                  if e.avs_mode() else "")) if e.std else ""
         if e.record_path:
@@ -1854,7 +1853,6 @@ class MainWindow(QMainWindow):
             rd.cancel_all()
         ev.accept()
 
-
 def make_icon():
     pm = QPixmap(64, 64)
     pm.fill(Qt.transparent)
@@ -1868,7 +1866,6 @@ def make_icon():
     p.end()
     return QIcon(pm)
 
-
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
@@ -1881,7 +1878,6 @@ def main():
         w.engine.start(FileSource(sys.argv[1]))
         w._update_controls()
     sys.exit(app.exec())
-
 
 if __name__ == "__main__":
     main()
