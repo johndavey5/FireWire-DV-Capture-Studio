@@ -1,0 +1,15 @@
+# build output
+build/
+dist/
+*.spec
+__pycache__/
+*.pyc
+# downloaded at build time
+ffmpeg.exe
+qtgmc/*.dll
+qtgmc/*.exe
+# captures
+*.dv
+*.mp4
+*.lwi
+*.avs

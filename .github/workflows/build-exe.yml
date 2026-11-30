@@ -1,0 +1,31 @@
+name: Build Windows EXE
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pyinstaller imageio-ffmpeg
+      - name: Bundle ffmpeg + NNEDI3 weights
+        shell: pwsh
+        run: |
+          python -c "import imageio_ffmpeg, shutil; shutil.copy(imageio_ffmpeg.get_ffmpeg_exe(), 'ffmpeg.exe')"
+          if (-not (Test-Path nnedi3_weights.bin)) {
+            Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/dubhater/vapoursynth-nnedi3/master/src/nnedi3_weights.bin -OutFile nnedi3_weights.bin
+          }
+      - name: Download real QTGMC (AviSynth+ and plugins)
+        run: python qtgmc_avs.py qtgmc
+      - name: Build
+        run: python -m PyInstaller --noconfirm --onefile --windowed --name FireWireCapture --hidden-import restore --hidden-import dvcore --hidden-import qtgmc_avs --collect-all py7zr --add-data "qtgmc;qtgmc" --add-binary "ffmpeg.exe;." --add-data "nnedi3_weights.bin;." firewire_capture.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FireWireCapture-exe
+          path: dist/FireWireCapture.exe
